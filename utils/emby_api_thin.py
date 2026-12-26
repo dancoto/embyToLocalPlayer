@@ -86,21 +86,34 @@ class EmbyApiThin:
         return res
 
 
+    @staticmethod
+    def _stream_index_fields(data):
+        fields = {}
+        audio_index = data.get('audio_index')
+        if isinstance(audio_index, int) and audio_index >= 0:
+            fields['AudioStreamIndex'] = audio_index
+        sub_index = data.get('sub_index')
+        if isinstance(sub_index, int):
+            fields['SubtitleStreamIndex'] = sub_index
+        return fields
+
     def update_playing(self, data):
-        self.post('Sessions/Playing',
-                  _json={
-                      'ItemId': data['item_id'],
-                      'PlaySessionId': data['play_session_id'],
-                  })
+        _json = {
+            'ItemId': data['item_id'],
+            'PlaySessionId': data['play_session_id'],
+        }
+        _json.update(self._stream_index_fields(data))
+        self.post('Sessions/Playing', _json=_json)
 
     def update_stop(self, stop_sec, data):
         ticks = stop_sec * 10 ** 7
-        self.post('Sessions/Playing/Stopped',
-                  _json={
-                      'PositionTicks': ticks,
-                      'ItemId': data['item_id'],
-                      'PlaySessionId': data['play_session_id'],
-                  })
+        _json = {
+            'PositionTicks': ticks,
+            'ItemId': data['item_id'],
+            'PlaySessionId': data['play_session_id'],
+        }
+        _json.update(self._stream_index_fields(data))
+        self.post('Sessions/Playing/Stopped', _json=_json)
 
     def change_emby_play_position(self, stop_sec, data):
         if stop_sec > 10 * 60 * 60:
@@ -133,6 +146,7 @@ class EmbyApiThin:
             'QueueableMediaTypes': ['Video'],
             'RepeatMode': 'RepeatNone',
         }
+        _json.update(self._stream_index_fields(data))
         if method == 'playing':
             _json['EventName'] = event
         try:

@@ -57,6 +57,25 @@ def subtitle_checker(media_streams, sub_index, mount_disk_mode, log=False):
 
     return sub_index, sub_inner_idx, sub_dict
 
+def build_stream_maps(media_streams):
+    audio_map = {}
+    sub_map = {}
+    audio_idx = 0
+    sub_idx = 0
+    for stream in media_streams or []:
+        stype = stream.get('Type')
+        idx = stream.get('Index')
+        if idx is None:
+            continue
+        if stype == 'Audio':
+            audio_idx += 1
+            audio_map[audio_idx] = idx
+        elif stype == 'Subtitle' and not stream.get('IsExternal'):
+            sub_idx += 1
+            sub_map[sub_idx] = idx
+    return audio_map, sub_map
+
+
 def parse_received_data_emby(received_data):
     extra_data = received_data['extraData']
     show_version_info(extra_data=extra_data)
@@ -83,6 +102,7 @@ def parse_received_data_emby(received_data):
     api_key = query['X-Emby-Token'] if is_emby else jellyfin_auth['Token']
     scheme, netloc = api_client['_serverAddress'].split('://')
     device_id = query['X-Emby-Device-Id'] if is_emby else jellyfin_auth['DeviceId']
+    audio_index = int(query.get('AudioStreamIndex', -1))
     sub_index = int(query.get('SubtitleStreamIndex', -1))
     logger_setup(api_key=api_key, netloc=netloc)
 
@@ -180,6 +200,11 @@ def parse_received_data_emby(received_data):
             media_path = stream_url
 
     media_streams = media_source_info['MediaStreams']
+    audio_stream_map, sub_stream_map = build_stream_maps(media_streams)
+    audio_inner_idx = next(
+        (mpv_id for mpv_id, emby_idx in audio_stream_map.items() if emby_idx == audio_index),
+        0,
+    )
     # mpv 可传递首集内封字幕选中序号，其他播放器由播放器自身规则决定。
     sub_index, sub_inner_idx, sub_dict = subtitle_checker(media_streams, sub_index, mount_disk_mode, log=True)
     sub_jellyfin_str = '' if is_emby \
@@ -260,6 +285,11 @@ def parse_received_data_emby(received_data):
         source_path=source_path,
         is_http_direct_strm=is_http_direct_strm,
         sub_inner_idx=sub_inner_idx,
+        sub_index=sub_index,
+        audio_index=audio_index,
+        audio_inner_idx=audio_inner_idx,
+        audio_stream_map=audio_stream_map,
+        sub_stream_map=sub_stream_map,
         size=size,
     )
     return result
@@ -702,7 +732,8 @@ def list_episodes(data: dict):
         size = int(source_info.get('Size', 0)) or 0
 
         media_streams = source_info['MediaStreams']
-        sub_index, sub_inner_idx, sub_dict = subtitle_checker(media_streams, need_check_inner_sub, mount_disk_mode)
+        ep_audio_stream_map, ep_sub_stream_map = build_stream_maps(media_streams)
+        ep_sub_index, sub_inner_idx, sub_dict = subtitle_checker(media_streams, need_check_inner_sub, mount_disk_mode)
 
         sub_file = None
         if sub_dict and sub_inner_idx == 0:
@@ -719,10 +750,14 @@ def list_episodes(data: dict):
         if basename != main_ep_basename:
             for none_key in ['start_sec', 'main_ep_info', 'episodes_info']:
                 result[none_key] = None
+            ep_audio_index = -1
         else:
             # 因入库时间不同，同一集 ver_a ver_b 的 emby 标题可能不同，网页只会显示 ver_a 的。
             # 起播集标题固定为 ver_a，但通过 version_prefer 实际播放和列表里数据可能为 b，导致回传失败。
             media_title = data['media_title']
+            ep_audio_index = data.get('audio_index', -1)
+            ep_sub_index = data.get('sub_index', ep_sub_index)
+            sub_inner_idx = data.get('sub_inner_idx', sub_inner_idx)
         result.update(dict(
             basename=basename,
             media_basename=media_basename,
@@ -741,6 +776,10 @@ def list_episodes(data: dict):
             intro_end=end_data.get(unique_key),
             order=order,
             sub_inner_idx=sub_inner_idx,
+            sub_index=ep_sub_index,
+            audio_index=ep_audio_index,
+            audio_stream_map=ep_audio_stream_map,
+            sub_stream_map=ep_sub_stream_map,
         ))
         return result
 

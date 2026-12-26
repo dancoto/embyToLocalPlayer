@@ -94,6 +94,13 @@ def mpv_player_start(cmd, start_sec=None, sub_file=None, media_title=None, get_s
     else:
         pipe_name = pipe_name if os.name == 'nt' else cmd_pipe
     osd_title = '${path}' if mount_disk_mode else media_title
+    if len(cmd) > 1 and str(cmd[1]).startswith('-'):
+        raise ValueError(f'Refusing suspicious media path starting with "-": {cmd[1]}')
+    if sub_file and str(sub_file).startswith('-'):
+        logger.error(f'Ignoring suspicious subtitle path starting with "-": {sub_file}')
+        sub_file = None
+    if audio_inner_idx := data.get('audio_inner_idx'):
+        cmd.append(f'--aid={audio_inner_idx}')
     if sub_inner_idx:= data.get('sub_inner_idx'):
         cmd.append(f'--sid={sub_inner_idx}')
     if sub_file:

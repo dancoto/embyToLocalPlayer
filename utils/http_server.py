@@ -1,3 +1,4 @@
+import hmac
 import json
 import multiprocessing
 import os
@@ -56,18 +57,25 @@ def run_server():
 
 class UserScriptRequestHandler(BaseHTTPRequestHandler):
 
-    def _send_cors_headers(self):
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        req_headers = self.headers.get('Access-Control-Request-Headers')
-        self.send_header('Access-Control-Allow-Headers', req_headers or 'Content-Type')
-        self.send_header('Access-Control-Max-Age', '86400')
-        self.send_header('Access-Control-Allow-Private-Network', 'true')
+    def _is_valid_host_header(self):
+        host = (self.headers.get('Host') or '').strip().lower()
+        port = configs.listen_port
+        return host in (f'127.0.0.1:{port}', f'localhost:{port}')
+
+    def _is_authorized_post(self):
+        expected = configs.raw.get('dev', 'api_token', fallback='').strip()
+        if not expected:
+            logger.error('security: rejecting POST because dev[api_token] is not configured')
+            return False, 403
+        provided = (self.headers.get('X-ETLP-Token') or '').strip()
+        if not provided or not hmac.compare_digest(provided, expected):
+            logger.error('security: rejecting POST with invalid or missing X-ETLP-Token')
+            return False, 401
+        return True, 200
 
     def _post_resopne(self, msg=None, status=200):
         self.send_response(status)
         self.send_header('Content-type', 'application/json')
-        self.send_header('Access-Control-Allow-Origin', '*')
         self.end_headers()
         msg = msg or {'msg': 'default'}
         try:
@@ -76,15 +84,27 @@ class UserScriptRequestHandler(BaseHTTPRequestHandler):
             pass
 
     def do_OPTIONS(self):
-        self.send_response(204)
-        self._send_cors_headers()
+        # Cross-origin browser preflights are denied; userscript uses GM_xmlhttpRequest.
+        self.send_response(403)
         self.send_header('Content-Length', '0')
         self.end_headers()
 
     def do_POST(self):
-        length = int(self.headers.get('content-length'))
-        data = json.loads(self.rfile.read(length))
         configs.update()
+        if not self._is_valid_host_header():
+            logger.error(f'security: rejecting POST with invalid Host header: {self.headers.get("Host")}')
+            self._post_resopne({'msg': 'forbidden host'}, status=403)
+            return
+        if self.headers.get('Origin') and not self.headers.get('X-ETLP-Token'):
+            logger.error(f'security: rejecting cross-origin POST from {self.headers.get("Origin")}')
+            self._post_resopne({'msg': 'forbidden origin'}, status=403)
+            return
+        ok, status = self._is_authorized_post()
+        if not ok:
+            self._post_resopne({'msg': 'unauthorized'}, status=status)
+            return
+        length = int(self.headers.get('content-length') or 0)
+        data = json.loads(self.rfile.read(length))
         if 'ToLocalPlayer' in self.path:
             self._post_resopne()
             if data.get('showTaskManager'):
@@ -149,14 +169,24 @@ class UserScriptRequestHandler(BaseHTTPRequestHandler):
             else:
                 thread_dict['play'].start()
         elif 'openFolder' in self.path:
+            if not configs.raw.getboolean('dev', 'enable_local_file_actions', fallback=False):
+                logger.info('security: /openFolder disabled (set dev[enable_local_file_actions] = yes to enable)')
+                return
             open_local_folder(data)
         elif 'playMediaFile' in self.path:
+            if not configs.raw.getboolean('dev', 'enable_local_file_actions', fallback=False):
+                logger.info('security: /playMediaFile disabled (set dev[enable_local_file_actions] = yes to enable)')
+                return
             play_media_file(data)
         else:
             logger.error(self.path, ' not allow')
             self._post_resopne({'msg': f'{self.path} not allow'})
 
     def do_GET(self):
+        if not self._is_valid_host_header():
+            self.send_response(403)
+            self.end_headers()
+            return
         if self.path in ['/', '/favicon.ico']:
             self.send_response(200)
             self.end_headers()
@@ -212,9 +242,11 @@ class UserScriptRequestHandler(BaseHTTPRequestHandler):
     def send_media_file(self):
         parsed_path, query = self.parse_get_query()
         req_token = query.get('token', '')
-        server_token = configs.raw.get('dev', 'http_server_token', fallback='')
-        if req_token != server_token:
-            logger.info(f'req_token invalid: {req_token=} {server_token=}')
+        server_token = configs.raw.get('dev', 'http_server_token', fallback='').strip()
+        if not server_token or not hmac.compare_digest(req_token, server_token):
+            logger.info('security: rejecting /send_media_file (token missing or invalid)')
+            self.send_response(403)
+            self.end_headers()
             return
 
         video_path = urllib.parse.unquote(query['file_path'])

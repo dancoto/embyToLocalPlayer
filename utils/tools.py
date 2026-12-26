@@ -146,15 +146,17 @@ def open_local_folder(data):
     path = data.get('full_path') or data['info'][0]['content_path']
     translate_path = translate_path_by_ini(path)
     path = os.path.normpath(translate_path)
-    # isdir = os.path.isdir(path)
     isdir = False if os.path.splitext(path)[1] else True
-    windows = f'explorer "{path}"' if isdir else f'explorer /select, "{path}"'
-    # -R 确保前台显示
-    darwin = f'open -R "{path}"'
-    linux = f'xdg-open "{path}"' if isdir else f'xdg-open "{os.path.dirname(path)}"'
-    cmd = dict(windows=windows, darwin=darwin, linux=linux)[configs.platform.lower()]
-    _logger.info(cmd)
-    os.system(cmd)
+    plat = configs.platform.lower()
+    if plat == 'windows':
+        args = ['explorer', path] if isdir else ['explorer', '/select,', path]
+    elif plat == 'darwin':
+        args = ['open', '-R', path]
+    else:
+        target = path if isdir else os.path.dirname(path)
+        args = ['xdg-open', target]
+    _logger.info(args)
+    subprocess.Popen(args)
 
 
 def play_media_file(data):

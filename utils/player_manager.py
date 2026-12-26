@@ -248,6 +248,33 @@ class PrefetchManager(BaseInit):  # 未兼容播放器多开，暂不处理
         pre_ep = None
         realtime_key = 'realtime_data'
         pre_paused = False
+        pre_tracks = (None, None)
+
+        def _sync_live_tracks(ep_data):
+            audio_idx = ep_data.get('audio_index', -1)
+            sub_idx = ep_data.get('sub_index', -1)
+            try:
+                aid = mpv.command('get_property', 'aid')
+                if isinstance(aid, int) and aid > 0:
+                    audio_idx = ep_data.get('audio_stream_map', {}).get(aid, audio_idx)
+                elif aid is False or aid == 'no':
+                    audio_idx = -1
+            except Exception:
+                pass
+            try:
+                sid = mpv.command('get_property', 'sid')
+                if sid is False or sid == 'no':
+                    sub_idx = -1
+                elif isinstance(sid, int) and sid > 0:
+                    sub_map = ep_data.get('sub_stream_map', {})
+                    if sid in sub_map:
+                        sub_idx = sub_map[sid]
+            except Exception:
+                pass
+            ep_data['audio_index'] = audio_idx
+            ep_data['sub_index'] = sub_idx
+            return audio_idx, sub_idx
+
         while prefetch_data['on']:
             try:
                 key = mpv.command('get_property', 'media-title')
@@ -264,6 +291,7 @@ class PrefetchManager(BaseInit):  # 未兼容播放器多开，暂不处理
                 # 会造成意外完成播放
                 logger.info('playing_feedback not support strm, skip')
                 break
+            cur_tracks = _sync_live_tracks(ep)
             realtime_data = ep.setdefault(realtime_key, {})
             if key != pre_key:
                 if pre_ep and not pre_ep[realtime_key].get('end'):
@@ -275,7 +303,7 @@ class PrefetchManager(BaseInit):  # 未兼容播放器多开，暂不处理
                         data=ep, cur_sec=cur_sec, method='start', paused=paused, speed=speed):
                     realtime_data['start'] = True
                     pre_ep, pre_key = ep, key
-                    req_sec, pre_paused = cur_sec, paused
+                    req_sec, pre_paused, pre_tracks = cur_sec, paused, cur_tracks
                 time.sleep(interval)
                 continue
             if paused != pre_paused:
@@ -283,6 +311,16 @@ class PrefetchManager(BaseInit):  # 未兼容播放器多开，暂不处理
                         data=ep, cur_sec=cur_sec, event='Pause' if paused else 'Unpause',
                         paused=paused, speed=speed):
                     pre_paused = paused
+                    pre_tracks = cur_tracks
+                    req_sec = cur_sec
+                time.sleep(interval)
+                continue
+            if cur_tracks != pre_tracks:
+                track_event = 'AudioTrackChange' if cur_tracks[0] != pre_tracks[0] else 'SubtitleTrackChange'
+                if self.emby_thin.realtime_playing_request_sender(
+                        data=ep, cur_sec=cur_sec, event=track_event,
+                        paused=paused, speed=speed):
+                    pre_tracks = cur_tracks
                     req_sec = cur_sec
                 time.sleep(interval)
                 continue
@@ -295,6 +333,7 @@ class PrefetchManager(BaseInit):  # 未兼容播放器多开，暂不处理
             if self.emby_thin.realtime_playing_request_sender(
                     data=ep, cur_sec=cur_sec, paused=paused, speed=speed):
                 req_sec = cur_sec
+                pre_tracks = cur_tracks
             time.sleep(interval)
         self.data['realtime_feedback'] = 'end'
 

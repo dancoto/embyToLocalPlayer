@@ -306,14 +306,34 @@
         }
     }
 
+    function setLocalAuthToken() {
+        let current = GM_getValue('etlpAuthToken', '');
+        let entered = prompt('Enter embyToLocalPlayer dev[api_token] from embyToLocalPlayer-Linux.ini:', current);
+        if (entered !== null) {
+            GM_setValue('etlpAuthToken', entered.trim());
+            return entered.trim();
+        }
+        return current;
+    }
+
     function sendDataToLocalServer(data, path) {
         let url = `http://127.0.0.1:58000/${path}/`;
+        let token = GM_getValue('etlpAuthToken', '').trim();
+        if (!token) {
+            token = setLocalAuthToken();
+        }
         GM_xmlhttpRequest({
             method: 'POST',
             url: url,
             data: JSON.stringify(data),
             headers: {
-                'Content-Type': 'application/json'
+                'Content-Type': 'application/json',
+                'X-ETLP-Token': token
+            },
+            onload: function (resp) {
+                if (resp.status === 401 || resp.status === 403) {
+                    alert(`embyToLocalPlayer rejected the request (HTTP ${resp.status}).\nUse the Violentmonkey/Tampermonkey menu -> "Set Local Server Auth Token" to paste dev[api_token] from embyToLocalPlayer-Linux.ini.`);
+                }
             },
             onerror: function (error) {
                 alert(`${url}\n请求错误，本地服务未运行，请查看使用说明。\nhttps://github.com/kjtsune/embyToLocalPlayer`);
@@ -384,7 +404,7 @@
         pathDiv.insertAdjacentHTML('beforebegin', openButtonHtml);
         let btn = mediaSources.querySelector('a#openFolderButton');
         if (strmFile) {
-            pathDiv.innerHTML = pathDiv.innerHTML + '<br>' + strmFile;
+            pathDiv.append(document.createElement('br'), document.createTextNode(strmFile));
             full_path = strmFile; // emby 会把 strm 内的链接当路径展示
         }
         btn.addEventListener('click', () => {
@@ -951,6 +971,7 @@
 
     setModeSwitchMenu(etlpStorageKeys.webPlayerEnable, '脚本在当前服务器 已', '', '可用', '禁用', '可用');
     setModeSwitchMenu(etlpStorageKeys.mountDiskEnable, '读取硬盘模式已经 ');
+    GM_registerMenuCommand('Set Local Server Auth Token', setLocalAuthToken);
 
     function showGuiMenu() {
         sendDataToLocalServer({'showTaskManager': true}, 'embyToLocalPlayer');

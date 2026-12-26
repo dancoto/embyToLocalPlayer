@@ -1,5 +1,68 @@
 # etlp - embyToLocalPlayer
 
+> ## Custom Fork Notes (`dancoto/embyToLocalPlayer`)
+>
+> **Customizations on top of upstream (`kjtsune/embyToLocalPlayer`):**
+> - Forwards Emby Web's selected `AudioStreamIndex` to `mpv` as `--aid=<n>` (alongside `--sid` for subtitles).
+> - Reports live `AudioStreamIndex` and `SubtitleStreamIndex` back to Emby (`/Sessions/Playing`, `/Sessions/Playing/Progress`, `/Sessions/Playing/Stopped`), including mid-playback track switches inside `mpv`, so Emby's Now Playing card and per-series track memory stay in sync.
+> - **Security hardening:** Removed wildcard CORS & Private Network Access headers, enforced `Host` validation + mandatory `X-ETLP-Token` (`dev[api_token]` in `embyToLocalPlayer-Linux.ini`, stored in Violentmonkey via `GM_setValue`), replaced `os.system()` in `open_local_folder` with shell-free `subprocess.Popen`, disabled `/openFolder` & `/playMediaFile` unless `dev[enable_local_file_actions] = yes`, and blocked `/send_media_file` when `http_server_token` is unset.
+> - Local Linux settings (including `dev[api_token]`) live in the gitignored `embyToLocalPlayer-Linux.ini` (`chmod 600`) so rebasing never conflicts and secrets stay out of git.
+> - **Troubleshooting & likely Emby update breaking points:** See [`MAINTENANCE.md`](./MAINTENANCE.md) for a symptom-to-file diagnostic guide, architecture summary, and security verification commands.
+>
+> **First-time Browser Setup (Violentmonkey):**
+> 1. **Install/update the userscript:** Open Violentmonkey -> **Dashboard** -> edit `embyToLocalPlayer` -> paste the contents of `user_script/embyToLocalPlayer.user.js` -> **Save**.
+> 2. **Restrict `@match` to your Emby server (survives future script updates):**
+>    - Switch to the **Settings** tab in Violentmonkey's script editor.
+>    - Under **@match rules**, uncheck **"Keep original @match rules"**.
+>    - Add your Emby server URL (e.g. `http://10.0.0.xxx:8098/*`) -> **Save**.
+> 3. **Configure the shared auth token (one-time):**
+>    - Generate/inspect your token in `embyToLocalPlayer-Linux.ini` (`chmod 600`):
+>      ```bash
+>      # If setting up on a new machine, generate one with:
+>      # python3 -c "import secrets; print(secrets.token_hex(32))"
+>      grep api_token ~/code/hdr/embyToLocalPlayer/embyToLocalPlayer-Linux.ini
+>      ```
+>    - Refresh your Emby tab, then either click the **Violentmonkey** icon -> `embyToLocalPlayer` -> **Set Local Server Auth Token** and paste the hex value, or hit **Play** once and paste it into the prompt. Violentmonkey persists it in private extension storage (`GM_setValue`).
+>
+> **Branch strategy (keep `audio-track-sync` separate — do not merge into `main`):**
+> - `main` stays a clean mirror of `upstream/main` (`kjtsune/embyToLocalPlayer`).
+> - `audio-track-sync` holds your custom commit stacked on top of `upstream/main` (and stays checked out locally so `embyToLocalPlayer.service` runs it).
+> - Rebasing replays your commit onto the latest upstream commits instead of creating merge commits:
+>   ```text
+>   Before:  upstream/main: A -- B -- D -- E    (audio-track-sync: B -- C)
+>   After:   upstream/main: A -- B -- D -- E -- C' (audio-track-sync)
+>   ```
+>
+> **How to update from upstream & refresh the local service:**
+> ```bash
+> cd ~/code/hdr/embyToLocalPlayer
+>
+> # 1. Fetch upstream changes and replay your custom branch onto upstream/main
+> git fetch upstream
+> git rebase upstream/main
+>
+> # 2. Update your fork's branch (--force-with-lease is needed because rebase rewrites the commit hash safely)
+> git push --force-with-lease origin audio-track-sync
+>
+> # 3. Restart the background service to load the updated code
+> systemctl --user restart embyToLocalPlayer.service
+> systemctl --user status embyToLocalPlayer.service --no-pager
+> ```
+>
+> **If the browser userscript also updated upstream:**
+> - Re-import `user_script/embyToLocalPlayer.user.js` (or update it in Tampermonkey/Violentmonkey) and refresh your Emby tab.
+>
+> **If a rebase hits a conflict:**
+> ```bash
+> # Inspect conflicting files, fix them, then:
+> git add <fixed-files>
+> git rebase --continue
+> # Or cancel the rebase and return to your previous working state:
+> git rebase --abort
+> ```
+
+---
+
 etlp - Emby/Jellyfin 调用 PotPlayer mpv IINA MPC VLC 播放，并回传播放进度（可关）。适配 Plex。
 
 **特性**
